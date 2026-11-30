@@ -261,7 +261,7 @@ app.use("/api", mlRoutes);
 app.get("/api/overview", async (req, res) => {
   const db = requirePool();
   const org = req.user!.organizationId;
-  const [metrics, trends, severityMix, recent] = await Promise.all([
+  const [metrics, trends, severityMix, recent, checks] = await Promise.all([
     db.query(
       `SELECT
       COUNT(*) FILTER (WHERE status <> 'resolved')::int AS active,
@@ -288,11 +288,11 @@ app.get("/api/overview", async (req, res) => {
       `${incidentSelect} WHERE i.organization_id=$1 AND NOT i.is_test ORDER BY i.started_at DESC LIMIT 5`,
       [org],
     ),
+    db.query(
+      `SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE status='healthy')::int AS healthy FROM service_checks WHERE organization_id=$1 AND checked_at>NOW()-INTERVAL '24 hours'`,
+      [org],
+    ),
   ]);
-  const checks = await db.query(
-    `SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE status='healthy')::int AS healthy FROM service_checks WHERE organization_id=$1 AND checked_at>NOW()-INTERVAL '24 hours'`,
-    [org],
-  );
   const total = checks.rows[0]?.total || 0;
   const healthy = checks.rows[0]?.healthy || 0;
   res.json({

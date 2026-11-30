@@ -861,6 +861,8 @@ function CommandCenter({
       setServices(nextServices);
       setInfrastructure(nextInfrastructure);
       setError("");
+      // The overview can render while its optional incident detail is fetched.
+      setLoading(false);
       const id = selectedId.current || nextIncidents[0]?.id;
       if (id) {
         const detail = await api.incident(id);
@@ -875,6 +877,7 @@ function CommandCenter({
         setSelected(null);
       }
     } catch (cause) {
+      if (version !== refreshVersion.current) return;
       if (cause instanceof ApiError && cause.status === 401) {
         onWorkspaceChanged();
         return;
@@ -891,16 +894,30 @@ function CommandCenter({
   }, [onWorkspaceChanged, runtimeTrackingReady, incidentScope]);
   // oxlint-disable-next-line react/set-state-in-effect -- initial state comes from authenticated API resources.
   useEffect(() => {
-    void Promise.resolve().then(refresh);
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) void refresh();
+    });
+    return () => {
+      active = false;
+      // Requests from an old workspace or incident scope cannot update this view.
+      refreshVersion.current += 1;
+    };
   }, [refresh]);
   // Synchronize the screen with external events and reconnect snapshots.
   // oxlint-disable-next-line react/set-state-in-effect
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let firstConnection = true;
     const disconnect = subscribe((event) => {
       setActivity((items) => [event, ...items].slice(0, 40));
       if (event.type === "team.updated") {
         onWorkspaceChanged();
+        return;
+      }
+      if (event.type === "connected" && firstConnection) {
+        firstConnection = false;
+        // The initial snapshot is already loading; later reconnects refresh it.
         return;
       }
       clearTimeout(timer);
@@ -1997,18 +2014,29 @@ export default function ProductApp({ onExit }: { onExit: () => void }) {
       setLoading(true);
       setError("");
       try {
+        // Start the session lookup now, but a setup failure need not wait for it.
+        const sessionRequest = api.me().then(
+          (value) => ({ status: "fulfilled" as const, value }),
+          (reason: unknown) => ({ status: "rejected" as const, reason }),
+        );
         const next = await api.config();
         if (!active) return;
         setConfig(next);
         if (next.databaseReady && next.sessionConfigured) {
-          try {
-            const session = await api.me();
-            if (active) setUser(session);
-          } catch (e) {
-            if (e instanceof ApiError && e.status === 401) {
-              if (active) setUser(null);
-            } else throw e;
+          const session = await sessionRequest;
+          if (!active) return;
+          if (session.status === "fulfilled") {
+            setUser(session.value);
+          } else if (
+            session.reason instanceof ApiError &&
+            session.reason.status === 401
+          ) {
+            setUser(null);
+          } else {
+            throw session.reason;
           }
+        } else {
+          setUser(null);
         }
       } catch (e) {
         if (active)
