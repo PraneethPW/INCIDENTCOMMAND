@@ -15,6 +15,7 @@ Railway settings:
 - Pre-deploy: `npm run db:setup` after the release schema has been reviewed
 - Start: `npm start`
 - Healthcheck: `/api/health`
+- Region: Singapore (`asia-southeast1-eqsg3a`), beside the current Supabase database (`ap-southeast-1`), with one API replica. Keep the API and database in the same region to avoid a network round trip across continents for each query.
 - Node: 22.12+ or 24+
 - `NODE_ENV=production`
 - `FRONTEND_URL=https://incident-command-ai.vercel.app` (comma-separated exact origins if needed)
@@ -27,6 +28,10 @@ Railway settings:
 The frontend checks the backend capability marker before showing team, service management, and collaboration controls. During a delayed backend rollout it keeps the existing workflow available and shows an update-pending notice. Refresh the cockpit after the backend release completes.
 
 The direct connection is required for `LISTEN`; notifications are issued through regular pooled queries. Each API replica subscribes to committed database events and forwards them only to the matching organization. Transports reconnect every five minutes to renew session authorization. A reconnect refreshes the current snapshot, and a visible cockpit refreshes every minute to recover from missed frames. The feed is a session activity feed, not a durable event replay; the incident timeline remains the durable record.
+
+Database pool connections remain idle for up to 60 seconds and use TCP keepalive. Readiness checks share only an in-flight schema query; completed success is not cached, so a database outage still makes health checks fail. Cockpit startup loads configuration and session in parallel and does not wait for an incident detail request before showing the organization snapshot.
+
+Railway's workspace spending cap applies across all projects. An exhausted cap can remove a healthy deployment and leave the Vercel frontend reporting an interrupted connection. Confirm the workspace's usage-limit state before repeatedly redeploying; increasing a spending cap requires the owner's approval.
 
 ## Release and rollback
 

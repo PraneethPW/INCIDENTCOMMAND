@@ -1,6 +1,7 @@
 import "./env.js";
 import pg from "pg";
 import { connectionOptions } from "./connection.js";
+import { createReadinessCheck } from "./database-readiness.js";
 
 const { Pool } = pg;
 const connectionString = process.env.DATABASE_URL;
@@ -12,8 +13,9 @@ export const pool = connectionString
         1,
         Math.min(20, Number(process.env.DATABASE_POOL_MAX) || 5),
       ),
-      idleTimeoutMillis: 10_000,
+      idleTimeoutMillis: 60_000,
       connectionTimeoutMillis: 10_000,
+      keepAlive: true,
     })
   : null;
 
@@ -38,21 +40,9 @@ export function requirePool(): pg.Pool {
   return pool;
 }
 
-export async function databaseReady(): Promise<boolean> {
-  if (!pool) return false;
-  try {
-    const required = await pool.query(
-      `SELECT bool_and(to_regclass(name) IS NOT NULL) AS ready FROM unnest(ARRAY['organizations','users','memberships','services','service_checks','incidents','incident_events','ai_analyses','telemetry_events','workspace_invites','runtime_sources','runtime_resources','runtime_connections','runtime_lab_sessions']) AS name`,
-    );
-    if (!required.rows[0]?.ready) return false;
-    await pool.query(
-      `SELECT i.runtime_resource_id,i.is_test,i.ml_evidence,r.source_id,s.is_test,s.ml_enabled,s.ml_last_result,rs.origin,c.selector,a.context_hash,w.token_hash,sc.ml_result FROM incidents i,runtime_resources r,services s,runtime_sources rs,runtime_connections c,ai_analyses a,workspace_invites w,service_checks sc LIMIT 0`,
-    );
-    return true;
-  } catch {
-    return false;
-  }
-}
+export const databaseReady = createReadinessCheck(
+  pool ? (sql) => pool.query(sql) : null,
+);
 
 export async function transaction<T>(
   work: (client: pg.PoolClient) => Promise<T>,
